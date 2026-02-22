@@ -1,6 +1,7 @@
 """
 Ollama Playground: Streamlit app for prompts with file context (direct or RAG).
 """
+import base64
 import os
 from pathlib import Path
 
@@ -64,19 +65,35 @@ def gather_file_contents(uploaded_files, path_input: str) -> tuple[list[str], li
     return contents, errors
 
 
-def get_ollama_client(host: str | None = None):
-    """Return an Ollama client using the given host (default: localhost:11434)."""
+def get_ollama_client(
+    host: str | None = None,
+    username: str | None = None,
+    password: str | None = None,
+):
+    """Return an Ollama client. If username or password is set, adds Basic Auth header."""
     from ollama import Client
-    return Client(host=host or os.environ.get("OLLAMA_HOST", DEFAULT_OLLAMA_HOST))
+    host = host or os.environ.get("OLLAMA_HOST", DEFAULT_OLLAMA_HOST)
+    headers = None
+    if username is not None and username.strip() != "" or password is not None and (password or "").strip() != "":
+        user = (username or "").strip()
+        pw = (password or "").strip()
+        raw = f"{user}:{pw}"
+        encoded = base64.b64encode(raw.encode()).decode()
+        headers = {"Authorization": f"Basic {encoded}"}
+    return Client(host=host, headers=headers)
 
 
-def get_available_models(host: str | None = None) -> tuple[list[str], str | None]:
+def get_available_models(
+    host: str | None = None,
+    username: str | None = None,
+    password: str | None = None,
+) -> tuple[list[str], str | None]:
     """
     Return (list of Ollama model names, error_message).
     API returns ListResponse with .models; each model has .model (name), not .name.
     """
     try:
-        client = get_ollama_client(host)
+        client = get_ollama_client(host=host, username=username, password=password)
         resp = client.list()
         models = getattr(resp, "models", None) or []
         names = []
@@ -124,8 +141,26 @@ def main():
             key="ollama_host",
             help="Ex.: http://127.0.0.1:11434 (padrão). Use se o Ollama estiver em outra máquina ou porta.",
         )
+        st.subheader("Autenticação (opcional)")
+        ollama_username = st.text_input(
+            "Usuário",
+            value="",
+            key="ollama_username",
+            placeholder="usuário",
+        )
+        ollama_password = st.text_input(
+            "Senha",
+            value="",
+            type="password",
+            key="ollama_password",
+            placeholder="••••••••",
+        )
         st.subheader("Modelo")
-        models, list_error = get_available_models(host=ollama_host or DEFAULT_OLLAMA_HOST)
+        models, list_error = get_available_models(
+            host=ollama_host or DEFAULT_OLLAMA_HOST,
+            username=ollama_username or None,
+            password=ollama_password or None,
+        )
         if list_error:
             st.error(f"Não foi possível listar modelos: {list_error}. Verifique se o Ollama está rodando em {ollama_host or DEFAULT_OLLAMA_HOST}.")
             model = None
@@ -224,7 +259,11 @@ def main():
 
         st.subheader("Resposta")
         try:
-            client = get_ollama_client(host=st.session_state.get("ollama_host", DEFAULT_OLLAMA_HOST))
+            client = get_ollama_client(
+                host=st.session_state.get("ollama_host", DEFAULT_OLLAMA_HOST),
+                username=st.session_state.get("ollama_username") or None,
+                password=st.session_state.get("ollama_password") or None,
+            )
             st.write_stream(stream_chat(client, model, messages))
         except Exception as e:
             st.error(f"Erro ao gerar resposta: {e}")
